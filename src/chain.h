@@ -21,6 +21,20 @@
 static const int64_t MAX_FUTURE_BLOCK_TIME = 2 * 60 * 60;
 
 /**
+ * Tighter future-time bound for blocks at/after nEDRActivationHeight
+ * (see validation.cpp/pow.cpp). Bitcoin's normal 2-hour value above is
+ * meant for a big global network on 10-minute blocks. On this 5-minute
+ * chain that's basically 24 blocks of slack in a single timestamp,
+ * which also happens to be how far a miner could lie to game the
+ * Emergency Difficulty Reset in pow.cpp for free. This stays well
+ * under the EDR's 30-minute threshold so that trick just doesn't
+ * work. Kept as its own constant so nothing before the activation
+ * height, and nothing outside this one check (wallet rescans etc),
+ * changes at all.
+ */
+static const int64_t EDR_MAX_FUTURE_BLOCK_TIME = 15 * 60;
+
+/**
  * Timestamp window used as a grace period by code that compares external
  * timestamps (such as timestamps passed to RPCs, or wallet key creation times)
  * to block timestamps. This should be set at least as high as

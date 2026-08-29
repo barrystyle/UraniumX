@@ -80,6 +80,15 @@ int64_t nMaxTipAge = DEFAULT_MAX_TIP_AGE;
 bool fEnableReplacement = DEFAULT_ENABLE_REPLACEMENT;
 const int nYesPowerFork = 106500;
 
+// Activation height for the Emergency Difficulty Reset (see pow.cpp) and
+// its tighter future-time bound (EDR_MAX_FUTURE_BLOCK_TIME in chain.h).
+// This number is just a placeholder for now, still needs to be agreed
+// on before merge, not something to treat as final. Before this height
+// nothing changes, behavior matches unpatched DGW3 exactly, so nodes
+// that haven't upgraded yet keep working fine right up until the chain
+// hits it.
+const int nEDRActivationHeight = 770000;
+
 uint256 hashAssumeValid;
 arith_uint256 nMinimumChainWork;
 
@@ -2992,8 +3001,11 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, CValidationSta
     if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast())
         return state.Invalid(false, REJECT_INVALID, "time-too-old", "block's timestamp is too early");
 
-    // Check timestamp
-    if (block.GetBlockTime() > nAdjustedTime + MAX_FUTURE_BLOCK_TIME)
+    // Check timestamp. Blocks at/after nEDRActivationHeight get a tighter
+    // bound (see EDR_MAX_FUTURE_BLOCK_TIME in chain.h), before that it's
+    // just the normal unpatched behavior.
+    const int64_t nMaxFutureBlockTime = (nHeight >= nEDRActivationHeight) ? EDR_MAX_FUTURE_BLOCK_TIME : MAX_FUTURE_BLOCK_TIME;
+    if (block.GetBlockTime() > nAdjustedTime + nMaxFutureBlockTime)
         return state.Invalid(false, REJECT_INVALID, "time-too-new", "block timestamp too far in the future");
 
     // Reject outdated version blocks when 95% (75% on testnet) of the network has upgraded:

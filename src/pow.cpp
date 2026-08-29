@@ -9,11 +9,12 @@
 #include "chain.h"
 #include "chainparams.h"
 #include "primitives/block.h"
+#include "timedata.h"
 #include "uint256.h"
 #include "util.h"
 #include "validation.h"
 
-unsigned int static DarkGravityWave(const CBlockIndex* pindexLast, const Consensus::Params& params) {
+unsigned int static DarkGravityWave(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params) {
     /* current difficulty formula, dash - DarkGravity v3, written by Evan Duffield - evan@dashpay.io */
     const CBlockIndex *pBlockLastSolved = pindexLast;
     const CBlockIndex *pBlockReading = pindexLast;
@@ -32,6 +33,49 @@ unsigned int static DarkGravityWave(const CBlockIndex* pindexLast, const Consens
 
     if (pBlockLastSolved == nullptr || pBlockLastSolved->nHeight < nPastBlocksMin || params.fPowNoRetargeting)
         return bnPowLimit.GetCompact();
+
+    // Emergency Difficulty Reset (EDR).
+    //
+    // Normal DGW3 only retargets when a block gets found, and moves the
+    // target at most 3x per block. That's fine for ordinary hashrate
+    // swings, but if a big pool floods hash for a run of blocks then
+    // drops off, the target can end up way too high with no way back
+    // down until someone actually finds a block at that difficulty.
+    // Depending how big the spike was, that could take hours, days,
+    // or basically never with what's left of the hashrate.
+    //
+    // This eases the target based on the candidate block's own
+    // timestamp, not a live clock read, because GetNextWorkRequired
+    // runs both when a miner builds a template and when a node
+    // validates someone else's block (see validation.cpp). If this
+    // used GetAdjustedTime() directly, a validator's "now" wouldn't
+    // match the miner's "now" from build time and otherwise-valid
+    // blocks would get rejected. pblock->nTime is fixed in the header
+    // so every node checking a given block sees the same value.
+    //
+    // The threshold here sits well above EDR_MAX_FUTURE_BLOCK_TIME
+    // (chain.h). Nodes already reject any block that claims to be
+    // further in the future than that bound, so a miner can't fake
+    // enough elapsed time to trigger this early for free.
+    //
+    // Also gated behind nEDRActivationHeight (same idea as
+    // nYesPowerFork below), so nothing here changes before that
+    // height and nobody gets forked off the chain just for not
+    // having upgraded yet.
+    if (pindexLast->nHeight + 1 >= nEDRActivationHeight) {
+        const int64_t nEDRThreshold = params.nPowTargetSpacing * 6; // 30 min on a 5-min chain
+        const int64_t nTimeSinceLast = pblock->GetBlockTime() - pindexLast->GetBlockTime();
+        if (nTimeSinceLast > nEDRThreshold) {
+            arith_uint256 bnEased;
+            bnEased.SetCompact(pindexLast->nBits);
+            const int64_t nPeriods = nTimeSinceLast / nEDRThreshold;
+            for (int64_t i = 0; i < nPeriods && bnEased < bnPowLimit; i++)
+                bnEased *= 2;
+            if (bnEased > bnPowLimit)
+                bnEased = bnPowLimit;
+            return bnEased.GetCompact();
+        }
+    }
 
     for (unsigned int i = 1; pBlockReading && pBlockReading->nHeight > 0; i++)
     {
@@ -92,7 +136,7 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
         (pindexLast->nHeight+1 <= nYesPowerFork+5))
         return UintToArith256(params.powLimit).GetCompact();
 
-    return DarkGravityWave (pindexLast, params);
+    return DarkGravityWave (pindexLast, pblock, params);
 }
 
 unsigned int CalculateNextWorkRequired(const CBlockIndex* pindexLast, int64_t nFirstBlockTime, const Consensus::Params& params)
